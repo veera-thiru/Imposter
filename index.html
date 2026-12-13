@@ -121,7 +121,7 @@ button.pl{cursor:pointer} button.pl:active{transform:scale(.99)}
     <button class="btn" id="joinBtn">Join game</button>
     <p class="hint" id="startMsg">3 to 15 players. Everyone plays on their own phone, sitting together.</p>
     <details class="hint"><summary style="cursor:pointer;font-weight:700">How to play</summary>
-      <p class="hint" style="margin-top:8px">Everyone gets the same secret word with its pronunciation and meaning, except the imposters. Take turns in the order shown and say <b>one word</b> out loud as a clue. Don't make it too obvious, or the imposter will guess the word. Imposters must bluff. Then vote out loud together, and the host removes the player you picked. If the imposters are caught, the players win. If imposters equal the players left, or an imposter guesses the word, the imposters win. A wrong guess knocks that imposter out.</p>
+      <p class="hint" style="margin-top:8px">Everyone gets the same secret word with its pronunciation and meaning, except the imposters. Take turns in the order shown and say <b>one word</b> out loud as a clue. Don't make it too obvious, or the imposter will guess the word. Imposters must bluff. Then vote out loud together, and the host removes the player you picked. If the imposters are caught, the players win. If imposters equal the players left, the imposters win. If the host allows guessing, an imposter can also win by guessing the word, but a wrong guess knocks them out.</p>
     </details>
   </section>
 
@@ -139,6 +139,7 @@ button.pl{cursor:pointer} button.pl:active{transform:scale(.99)}
       <div class="setrow"><span class="lbl">Categories (none picked = all, random)</span><div class="chips" id="catChips"></div></div>
       <div class="setrow"><span class="lbl">Word language</span><div class="seg" id="langSeg"><button data-v="ta">தமிழ் Tamil</button><button data-v="en">English</button></div></div>
       <div class="setrow"><span class="lbl">Imposters get</span><div class="seg" id="modeSeg"><button data-v="hint">Category hint</button><button data-v="none">No hint</button></div></div>
+      <div class="setrow"><span class="lbl">Imposter can guess the word</span><div class="seg" id="guessSeg"><button data-v="on">Yes</button><button data-v="off">No, vote out only</button></div></div>
       <div class="setrow"><span class="lbl">Number of imposters</span><div class="stepper"><button class="btn" id="impMinus">−</button><b id="impNum">1</b><button class="btn" id="impPlus">+</button><span class="hint" id="impNote"></span></div></div>
     </div>
     <div class="panel">
@@ -247,7 +248,7 @@ let peer=null, isHost=false, hostConn=null, view=null, code="";
 let selected=null, guessSel=null, cardOpen=false, cardKey="";
 
 /* ================= HOST ENGINE ================= */
-const G={phase:"lobby",players:[],settings:{cats:[],lang:"ta",mode:"hint",imps:1},
+const G={phase:"lobby",players:[],settings:{cats:[],lang:"ta",mode:"hint",guess:"on",imps:1},
   round:0,inRound:[],alive:[],imps:[],word:null,opts:{},order:[],clueRound:1,
   outInfo:{},used:{},log:[],result:null,event:null,notice:{},seq:0};
 function P(id){return G.players.find(p=>p.id===id)}
@@ -280,6 +281,7 @@ function hostSettings(s){
   if(Array.isArray(s.cats))st.cats=s.cats.filter(c=>CAT[c]);
   if(s.lang==="ta"||s.lang==="en")st.lang=s.lang;
   if(s.mode==="hint"||s.mode==="none")st.mode=s.mode;
+  if(s.guess==="on"||s.guess==="off")st.guess=s.guess;
   if(typeof s.imps==="number")st.imps=Math.max(1,Math.min(7,Math.round(s.imps)));
   broadcast();
 }
@@ -294,7 +296,7 @@ function dealRound(){
   G.word={c,i};
   G.imps=shuffle(ids).slice(0,k);
   G.opts={};
-  G.imps.forEach(id=>{
+  if(st.guess!=="off")G.imps.forEach(id=>{
     let others;
     if(st.mode==="hint")others=shuffle(list.map((_,j)=>j).filter(j=>j!==i)).slice(0,7).map(j=>({c,i:j}));
     else{const cs=CATS.map(x=>x[0]).filter(x=>x!==c);others=shuffle(cs).slice(0,7).map(x=>{const ok=WORDS[x].map((_,j)=>j).filter(j=>!sameWord({c:x,i:j},{c,i}));return {c:x,i:pick(ok)}})}
@@ -328,7 +330,7 @@ function checkWin(){
   addLog("Clue round "+G.clueRound+". "+nameOf(aliveOrder()[0])+" starts.");
 }
 function hostGuess(by,idx){
-  if(G.phase!=="clue"||!isImp(by)||!G.alive.includes(by))return;
+  if(G.phase!=="clue"||G.settings.guess==="off"||!isImp(by)||!G.alive.includes(by))return;
   const g=G.opts[by]&&G.opts[by][idx];if(!g)return;
   if(sameWord(g,G.word)){
     G.guesser=by;
@@ -473,7 +475,7 @@ function renderCard(v){
   if(me.imp){
     card.innerHTML='<div class="em">🕵️</div><div class="big en" style="color:var(--bad)">You are the Imposter</div>'+
       (me.cat?'<div class="alt">Category: '+esc(catLabel(me.cat))+'</div>':'<div class="alt">No hint this time. Listen carefully!</div>')+
-      '<div class="mean">Blend in with a vague clue. Guess the word when you know it.</div><div class="tap">Tap to hide</div>';
+      '<div class="mean">'+(v.settings.guess==="off"?"Blend in with a vague clue and don't get voted out!":"Blend in with a vague clue. Guess the word when you know it.")+'</div><div class="tap">Tap to hide</div>';
   }else{
     card.innerHTML=wordCardHTML(me.word,lang,true)+'<div class="tap">Tap card to hide</div>';
     bindSpeak(card,me.word);
@@ -545,7 +547,7 @@ function render(){
   });
   const rb=$("removeBtn");rb.hidden=!canRemove;
   const sp=P2(selected);rb.disabled=!sp;rb.textContent=sp?"Remove "+sp.name+(sp.id===myId?" (you)":""):"Tap the player the group voted out";
-  $("listHint").textContent=v.phase==="clue"?(isHost?"After the clues, vote out loud together. Then tap the player you picked and remove them.":"After the clues, vote out loud together. The host removes the player you pick."):end?"Scoring: players win → +1 each player still in. Imposters win → +3 each, +1 for guessing the word.":"";
+  $("listHint").textContent=v.phase==="clue"?(isHost?"After the clues, vote out loud together. Then tap the player you picked and remove them.":"After the clues, vote out loud together. The host removes the player you pick."):end?"Scoring: players win → +1 each player still in. Imposters win → +3 each"+(v.settings.guess==="off"?".":", +1 for guessing the word."):"";
   // log
   $("logTitle").textContent=end?"Round recap":"What happened";
   $("log").innerHTML=v.log.map(l=>'<div class="'+l.kind+'">'+esc(l.text)+'</div>').join("");
@@ -562,7 +564,7 @@ function renderLobby(v){
   CATS.forEach(c=>{const b=document.createElement("button");b.className="chip"+(st.cats.includes(c[0])?" on":"");b.textContent=c[3]+" "+c[1];b.disabled=!isHost;
     b.onclick=()=>{const cs=st.cats.includes(c[0])?st.cats.filter(x=>x!==c[0]):st.cats.concat([c[0]]);hostSettings({cats:cs})};chips.appendChild(b)});
   if(!isHost&&!st.cats.length){const s=document.createElement("span");s.className="hint";s.textContent="All categories (random)";chips.prepend(s)}
-  [["langSeg","lang"],["modeSeg","mode"]].forEach(([id,k])=>$(id).querySelectorAll("button").forEach(b=>{b.classList.toggle("on",st[k]===b.dataset.v);b.disabled=!isHost;b.onclick=()=>hostSettings({[k]:b.dataset.v})}));
+  [["langSeg","lang"],["modeSeg","mode"],["guessSeg","guess"]].forEach(([id,k])=>$(id).querySelectorAll("button").forEach(b=>{b.classList.toggle("on",st[k]===b.dataset.v);b.disabled=!isHost;b.onclick=()=>hostSettings({[k]:b.dataset.v})}));
   const eff=Math.min(st.imps,maxImps(Math.max(n,3)));
   $("impNum").textContent=st.imps;$("impMinus").hidden=$("impPlus").hidden=!isHost;
   $("impNote").textContent=st.imps>eff?"(only "+eff+" with "+n+" players)":"max "+maxImps(Math.max(n,3))+" for "+n+" players";
