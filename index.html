@@ -121,7 +121,7 @@ button.pl{cursor:pointer} button.pl:active{transform:scale(.99)}
     <button class="btn" id="joinBtn">Join game</button>
     <p class="hint" id="startMsg">3 to 15 players. Everyone plays on their own phone, sitting together.</p>
     <details class="hint"><summary style="cursor:pointer;font-weight:700">How to play</summary>
-      <p class="hint" style="margin-top:8px">Everyone gets the same secret word with its pronunciation and meaning, except the imposters. Take turns in the order shown and say <b>one word</b> out loud as a clue. Don't make it too obvious, or the imposter will guess the word. Imposters must bluff. When you're ready, the host opens the vote. If the imposters are caught, the players win. If imposters equal the players left, or an imposter guesses the word, the imposters win. A wrong guess knocks that imposter out.</p>
+      <p class="hint" style="margin-top:8px">Everyone gets the same secret word with its pronunciation and meaning, except the imposters. Take turns in the order shown and say <b>one word</b> out loud as a clue. Don't make it too obvious, or the imposter will guess the word. Imposters must bluff. Then vote out loud together, and the host removes the player you picked. If the imposters are caught, the players win. If imposters equal the players left, or an imposter guesses the word, the imposters win. A wrong guess knocks that imposter out.</p>
     </details>
   </section>
 
@@ -165,9 +165,7 @@ button.pl{cursor:pointer} button.pl:active{transform:scale(.99)}
     <div class="panel" id="listPanel">
       <h2 id="listTitle">Players</h2>
       <div class="plist" id="gameList"></div>
-      <button class="btn primary" id="voteBtn" hidden disabled>Vote</button>
-      <button class="btn gold" id="startVoteBtn" hidden>Start the vote</button>
-      <button class="btn" id="closeVoteBtn" hidden>Close voting now</button>
+      <button class="btn danger" id="removeBtn" hidden disabled>Remove</button>
       <p class="hint" id="listHint"></p>
     </div>
     <div class="panel"><h2 id="logTitle">What happened</h2><div class="log" id="log"></div></div>
@@ -250,8 +248,8 @@ let selected=null, guessSel=null, cardOpen=false, cardKey="";
 
 /* ================= HOST ENGINE ================= */
 const G={phase:"lobby",players:[],settings:{cats:[],lang:"ta",mode:"hint",imps:1},
-  round:0,inRound:[],alive:[],imps:[],word:null,opts:{},order:[],clueRound:1,votes:{},tie:null,
-  outInfo:{},correct:{},used:{},log:[],result:null,event:null,notice:{},seq:0};
+  round:0,inRound:[],alive:[],imps:[],word:null,opts:{},order:[],clueRound:1,
+  outInfo:{},used:{},log:[],result:null,event:null,notice:{},seq:0};
 function P(id){return G.players.find(p=>p.id===id)}
 function nameOf(id){const p=P(id);return p?p.name:"?"}
 function addLog(text,kind){G.log.unshift({text,kind:kind||""});if(G.log.length>60)G.log.pop()}
@@ -272,7 +270,7 @@ function hostHello(id,name,conn){
 function hostLeave(id){
   const p=P(id);if(!p)return;
   if(G.phase==="lobby"){G.players=G.players.filter(x=>x.id!==id)}
-  else{p.online=false;p.conn=null;if(G.phase==="vote")maybeResolve()}
+  else{p.online=false;p.conn=null}
   broadcast();
 }
 function hostRemove(id){if(id===myId)return;const p=P(id);if(!p)return;try{p.conn&&p.conn.send({t:"removed"});p.conn&&p.conn.close()}catch(e){}G.players=G.players.filter(x=>x.id!==id);broadcast()}
@@ -303,7 +301,7 @@ function dealRound(){
     G.opts[id]=shuffle(others.concat([{c,i}]));
   });
   let order=shuffle(ids);const f=order.findIndex(id=>!isImp(id));order=order.slice(f).concat(order.slice(0,f));
-  G.order=order;G.inRound=ids;G.alive=ids.slice();G.clueRound=1;G.votes={};G.tie=null;G.outInfo={};G.correct={};
+  G.order=order;G.inRound=ids;G.alive=ids.slice();G.clueRound=1;G.outInfo={};
   G.result=null;G.event=null;G.notice={};G.log=[];G.round++;G.phase="clue";
   addLog("Round "+G.round+" · "+k+" imposter"+(k>1?"s":"")+(st.mode==="hint"?" · category: "+CAT[c].en:"")+". "+nameOf(order[0])+" gives the first clue.");
   broadcast();
@@ -312,60 +310,35 @@ function aliveOrder(){
   const a=G.order.filter(id=>G.alive.includes(id));if(!a.length)return a;
   const s=(G.clueRound-1)%a.length;return a.slice(s).concat(a.slice(0,s));
 }
-function hostStartVote(){if(G.phase!=="clue")return;G.phase="vote";G.votes={};G.tie=null;addLog("🗳️ Voting opened.");broadcast()}
-function hostVote(by,target){
-  if(G.phase!=="vote"||!G.alive.includes(by)||!G.alive.includes(target)||by===target)return;
-  if(G.tie&&!G.tie.includes(target))return;
-  G.votes[by]=target;maybeResolve();broadcast();
+function hostEliminate(t){
+  if(G.phase!=="clue"||!G.alive.includes(t))return;
+  const imp=isImp(t);
+  G.alive=G.alive.filter(x=>x!==t);G.outInfo[t]={imp,how:"removed"};
+  if(imp){addLog("🕵️ "+nameOf(t)+" was removed and WAS an imposter!","good");
+    announce("🕵️","Imposter caught!",nameOf(t)+" was removed and was an imposter!","good")}
+  else{addLog("😇 "+nameOf(t)+" was removed but was NOT an imposter.","bad");
+    announce("😇","Wrong person!",nameOf(t)+" was removed but was not an imposter.","bad")}
+  checkWin();broadcast();
 }
-function maybeResolve(){
-  const need=G.alive.filter(id=>{const p=P(id);return p&&p.online});
-  if(need.length&&need.every(id=>G.votes[id]))resolveVote();
-}
-function resolveVote(){
-  if(G.phase!=="vote")return;
-  const tally={};Object.entries(G.votes).forEach(([v,t])=>{if(G.alive.includes(v)&&G.alive.includes(t))tally[t]=(tally[t]||0)+1});
-  const ents=Object.entries(tally);
-  if(!ents.length){G.phase="clue";G.clueRound++;addLog("No votes were cast. Another clue round.");announce("🤷","No votes","Nobody voted. Give another round of clues.","");return}
-  const top=Math.max(...ents.map(e=>e[1])), leaders=ents.filter(e=>e[1]===top).map(e=>e[0]);
-  const sum=ents.sort((a,b)=>b[1]-a[1]).map(([t,n])=>nameOf(t)+" "+n).join(", ");
-  if(leaders.length>1){
-    if(!G.tie){G.tie=leaders;G.votes={};addLog("⚖️ Tie ("+sum+"). Revote between "+leaders.map(nameOf).join(" & ")+".","");
-      announce("⚖️","It's a tie!","Votes: "+sum+". Vote again, only between "+leaders.map(nameOf).join(" and ")+".","");return}
-    G.tie=null;G.phase="clue";G.clueRound++;addLog("⚖️ Still tied ("+sum+"). Nobody is out. Another clue round.","");
-    announce("⚖️","Still tied","Nobody is out. Give another round of clues, then vote again.","");return;
-  }
-  const t=leaders[0], imp=isImp(t);
-  Object.entries(G.votes).forEach(([v,tt])=>{if(tt===t&&imp&&!isImp(v))G.correct[v]=(G.correct[v]||0)+1});
-  G.alive=G.alive.filter(x=>x!==t);G.outInfo[t]={imp,how:"vote"};G.votes={};G.tie=null;
-  if(imp){addLog("🕵️ "+nameOf(t)+" was voted out and WAS an imposter! ("+sum+")","good");
-    announce("🕵️","Imposter caught!",nameOf(t)+" was voted out and was an imposter!","good")}
-  else{addLog("😇 "+nameOf(t)+" was voted out but was NOT an imposter. ("+sum+")","bad");
-    announce("😇","Wrong person!",nameOf(t)+" was voted out but was not an imposter.","bad")}
-  checkWin(false);
-}
-function checkWin(stayInVote){
+function checkWin(){
   const ia=G.alive.filter(isImp).length, ca=G.alive.length-ia;
   if(ia===0){endRound("crew","All imposters were caught!");return}
   if(ia>=ca){endRound("imp","The imposters now equal the players left.");return}
-  if(stayInVote&&G.phase==="vote"){if(G.tie&&G.tie.some(id=>!G.alive.includes(id)))G.tie=null;return}
-  G.phase="clue";G.clueRound++;
+  G.clueRound++;
   addLog("Clue round "+G.clueRound+". "+nameOf(aliveOrder()[0])+" starts.");
 }
 function hostGuess(by,idx){
-  if((G.phase!=="clue"&&G.phase!=="vote")||!isImp(by)||!G.alive.includes(by))return;
+  if(G.phase!=="clue"||!isImp(by)||!G.alive.includes(by))return;
   const g=G.opts[by]&&G.opts[by][idx];if(!g)return;
   if(sameWord(g,G.word)){
     G.guesser=by;
     announce("🎯","The imposter guessed it!",nameOf(by)+" was an imposter and guessed the word: "+wordLabel(G.word,G.settings.lang)+".","bad");
     endRound("imp",nameOf(by)+" guessed the secret word.");
   }else{
-    G.alive=G.alive.filter(x=>x!==by);G.outInfo[by]={imp:true,how:"guess"};delete G.votes[by];
-    Object.keys(G.votes).forEach(v=>{if(G.votes[v]===by)delete G.votes[v]});
+    G.alive=G.alive.filter(x=>x!==by);G.outInfo[by]={imp:true,how:"guess"};
     addLog("❌ "+nameOf(by)+" was an imposter and guessed "+wordLabel(g,G.settings.lang)+". Wrong! They're out.","good");
     announce("❌","Wrong guess!",nameOf(by)+" was an imposter and guessed "+wordLabel(g,G.settings.lang)+". Wrong, so they're out!","good");
-    checkWin(true);
-    if(G.phase==="vote")maybeResolve();
+    checkWin();
   }
   broadcast();
 }
@@ -374,7 +347,6 @@ function endRound(winner,how){
   const pts={};
   if(winner==="crew"){
     G.alive.forEach(id=>{if(!isImp(id))pts[id]=(pts[id]||0)+1});
-    Object.entries(G.correct).forEach(([id,n])=>pts[id]=(pts[id]||0)+n);
   }else{
     G.imps.forEach(id=>pts[id]=(pts[id]||0)+3);
     if(G.guesser)pts[G.guesser]=(pts[G.guesser]||0)+1;
@@ -394,15 +366,14 @@ function viewFor(id){
   if(!inR&&end)me.word=G.word;
   return {
     phase:G.phase, code, round:G.round, hostId:myId, settings:G.settings, clueRound:G.clueRound,
-    order:G.phase==="clue"||G.phase==="vote"?aliveOrder():[],
+    order:G.phase==="clue"?aliveOrder():[],
     players:G.players.map(p=>{
       const pin=G.inRound.includes(p.id)&&G.phase!=="lobby", oi=G.outInfo[p.id];
       return {id:p.id,name:p.name,score:p.score,online:p.online,inRound:pin,alive:pin&&G.alive.includes(p.id),
-        out:oi?{imp:oi.imp,how:oi.how}:null, voted:G.phase==="vote"&&!!G.votes[p.id],
+        out:oi?{imp:oi.imp,how:oi.how}:null,
         imp:end&&pin?isImp(p.id):(p.id===id&&imp?true:null), pts:end&&G.result?(G.result.pts[p.id]||0):null};
     }),
-    me, myVote:G.votes[id]||null, tie:G.tie,
-    voteCount:Object.keys(G.votes).length, voteNeed:G.alive.length,
+    me,
     result:end?{winner:G.result.winner,how:G.result.how}:null,
     log:G.log, event:G.event||null, notice:G.notice[id]||null
   };
@@ -432,7 +403,6 @@ function startHost(){
       if(!d||typeof d!=="object")return;
       if(d.t==="hello"&&typeof d.id==="string"){pid=d.id.slice(0,20);hostHello(pid,String(d.name||"Player").slice(0,16),c)}
       if(!pid)return;
-      if(d.t==="vote")hostVote(pid,String(d.target||""));
       if(d.t==="guess")hostGuess(pid,Number(d.idx));
     });
     c.on("close",()=>{if(pid){const p=P(pid);if(p&&p.conn===c)hostLeave(pid)}});
@@ -474,7 +444,6 @@ function connectHost(){
   });
   c.on("close",()=>{if(hostConn===c){hostConn=null;setConn(false,"Lost host – retrying…");retry()}});
 }
-function sendVote(target){if(isHost)hostVote(myId,target);else if(hostConn&&hostConn.open)hostConn.send({t:"vote",target})}
 function sendGuess(idx){if(isHost)hostGuess(myId,idx);else if(hostConn&&hostConn.open)hostConn.send({t:"guess",idx})}
 
 /* ================= RENDER ================= */
@@ -522,21 +491,18 @@ function render(){
   show("game");
   if(v.event&&v.event.n!==lastEvent){lastEvent=v.event.n;showEvent(v.event)}
   if(v.notice&&v.notice.n!==lastNotice){lastNotice=v.notice.n;flash(v.notice.text,6000)}
-  const end=v.phase==="end", voting=v.phase==="vote", lang=v.settings.lang;
+  const end=v.phase==="end", lang=v.settings.lang;
   // result banner
   const rl=$("resultLine");rl.hidden=!end;
   if(end){rl.className="result "+v.result.winner;rl.textContent=v.result.winner==="crew"?"🎉 Players win!":"🕵️ Imposters win!"}
   renderCard(v);
   // task line
   const t=$("task");t.classList.remove("me");
-  const canVote=voting&&me.alive;
+  const canRemove=isHost&&v.phase==="clue";
   if(end)t.textContent=v.result.how;
   else if(!me.inRound)t.textContent="Round in progress. Watch and enjoy!";
-  else if(!me.alive)t.textContent=me.imp?"You're out. Watch the others play.":"You were voted out 😇. You can still watch.";
-  else if(voting){
-    t.classList.add("me");
-    t.textContent=v.myVote?"You voted for "+(P2(v.myVote)||{}).name+". Waiting for others ("+v.voteCount+"/"+v.voteNeed+")…":(v.tie?"Tie-break! Vote again between the tied players.":"Vote: who is the imposter?");
-  }else{
+  else if(!me.alive)t.textContent=me.imp?"You're out. Watch the others play.":"You were removed 😇. You can still watch.";
+  else{
     const first=P2(v.order[0]);
     t.textContent="Clue round "+v.clueRound+": take turns in order and say one word each."+(first?" "+first.name+" starts.":"");
   }
@@ -555,23 +521,20 @@ function render(){
   }
   // list
   const list=$("gameList");list.innerHTML="";
-  if(!canVote)selected=null;
-  if(selected&&!(v.players.some(p=>p.id===selected&&p.alive)&&(!v.tie||v.tie.includes(selected))))selected=null;
+  if(!canRemove||!v.players.some(p=>p.id===selected&&p.alive))selected=null;
   let ps;
   if(end)ps=v.players.slice().sort((a,b)=>b.score-a.score);
   else{const ord=v.order;ps=v.players.slice().sort((a,b)=>{const ia=ord.indexOf(a.id),ib=ord.indexOf(b.id);return (ia<0?99:ia)-(ib<0?99:ib)})}
-  $("listTitle").textContent=end?"Scores · round "+v.round:voting?(v.tie?"Tie-break vote":"Vote for the imposter")+" · "+v.voteCount+"/"+v.voteNeed+" voted":"Speaking order · round "+v.round;
+  $("listTitle").textContent=end?"Scores · round "+v.round:"Speaking order · round "+v.round;
   ps.forEach(p=>{
-    const pickable=canVote&&p.alive&&p.id!==myId&&(!v.tie||v.tie.includes(p.id));
+    const pickable=canRemove&&p.alive;
     const el=document.createElement(pickable?"button":"div");
     const oi=v.order.indexOf(p.id);
-    el.className="pl"+((p.inRound&&!p.alive)?" out":"")+(selected===p.id?" sel":"")+(!end&&!voting&&oi===0?" first":"");
+    el.className="pl"+((p.inRound&&!p.alive)?" out":"")+(selected===p.id?" sel":"")+(!end&&oi===0?" first":"");
     let badge="";
     if(!p.inRound)badge='<span class="badge">Next round</span>';
     else if(end&&p.imp)badge='<span class="badge lose">🕵️ Imposter</span>';
-    else if(p.out)badge=p.out.imp?'<span class="badge win">🕵️ Caught</span>':'<span class="badge lose">😇 Voted out</span>';
-    else if(voting&&p.voted)badge='<span class="badge win">✓ Voted</span>';
-    else if(voting&&v.tie&&v.tie.includes(p.id))badge='<span class="badge gold">Tied</span>';
+    else if(p.out)badge=p.out.imp?'<span class="badge win">🕵️ Caught</span>':'<span class="badge lose">😇 Removed</span>';
     else if(!end&&oi===0)badge='<span class="badge gold">Starts</span>';
     if(!end&&p.id===myId&&me.imp&&p.alive)badge+=' <span class="badge lose">You: imposter</span>';
     const num=!end&&oi>=0?'<span class="num">'+(oi+1)+'</span>':'';
@@ -580,11 +543,9 @@ function render(){
     if(pickable)el.onclick=()=>{selected=p.id;render()};
     list.appendChild(el);
   });
-  const vb=$("voteBtn");vb.hidden=!canVote;
-  const sp=P2(selected);vb.disabled=!sp;vb.textContent=sp?(v.myVote?"Change vote to ":"Vote for ")+sp.name:(v.myVote?"Tap a player to change your vote":"Tap a player first");
-  $("startVoteBtn").hidden=!(isHost&&v.phase==="clue");
-  $("closeVoteBtn").hidden=!(isHost&&voting);
-  $("listHint").textContent=v.phase==="clue"?(isHost?"When everyone has given a clue, start the vote.":"The host will start the vote when everyone has given a clue."):voting&&isHost?"Voting closes by itself when everyone online has voted.":end?"Scoring: players win → +1 each survivor, +1 per vote on an imposter. Imposters win → +3 each, +1 for guessing the word.":"";
+  const rb=$("removeBtn");rb.hidden=!canRemove;
+  const sp=P2(selected);rb.disabled=!sp;rb.textContent=sp?"Remove "+sp.name+(sp.id===myId?" (you)":""):"Tap the player the group voted out";
+  $("listHint").textContent=v.phase==="clue"?(isHost?"After the clues, vote out loud together. Then tap the player you picked and remove them.":"After the clues, vote out loud together. The host removes the player you pick."):end?"Scoring: players win → +1 each player still in. Imposters win → +3 each, +1 for guessing the word.":"";
   // log
   $("logTitle").textContent=end?"Round recap":"What happened";
   $("log").innerHTML=v.log.map(l=>'<div class="'+l.kind+'">'+esc(l.text)+'</div>').join("");
@@ -627,9 +588,7 @@ $("nextBtn").onclick=()=>{if(isHost)dealRound()};
 $("lobbyBtn").onclick=()=>{if(isHost)hostToLobby()};
 $("impMinus").onclick=()=>hostSettings({imps:G.settings.imps-1});
 $("impPlus").onclick=()=>hostSettings({imps:G.settings.imps+1});
-$("startVoteBtn").onclick=()=>{if(isHost)hostStartVote()};
-$("closeVoteBtn").onclick=()=>{if(isHost){resolveVote();broadcast()}};
-$("voteBtn").onclick=()=>{if(selected){const s=selected;selected=null;sendVote(s)}};
+$("removeBtn").onclick=()=>{if(isHost&&selected){const s=selected;selected=null;hostEliminate(s)}};
 $("guessBtn").onclick=()=>{if(guessSel!=null){const g=guessSel;guessSel=null;sendGuess(g)}};
 $("copyBtn").onclick=async()=>{const t=$("linkShow").textContent;try{await navigator.clipboard.writeText(t);flash("Link copied")}catch(e){const r=document.createRange();r.selectNodeContents($("linkShow"));const s=getSelection();s.removeAllRanges();s.addRange(r)}};
 $("shareBtn").onclick=()=>{navigator.share({title:"Word Imposter",text:"Join my Word Imposter game! Code "+code,url:$("linkShow").textContent}).catch(()=>{})};
