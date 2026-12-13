@@ -248,7 +248,7 @@ let peer=null, isHost=false, hostConn=null, view=null, code="";
 let selected=null, guessSel=null, cardOpen=false, cardKey="";
 
 /* ================= HOST ENGINE ================= */
-const G={phase:"lobby",players:[],settings:{cats:[],lang:"ta",mode:"hint",guess:"on",imps:1},
+const G={phase:"lobby",players:[],settings:{cats:[],lang:"ta",mode:"none",guess:"off",imps:1},
   round:0,inRound:[],alive:[],imps:[],word:null,opts:{},order:[],clueRound:1,
   outInfo:{},used:{},log:[],result:null,event:null,notice:{},seq:0};
 function P(id){return G.players.find(p=>p.id===id)}
